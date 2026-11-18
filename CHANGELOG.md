@@ -1,6 +1,10 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## [v0.13.0]
+### Added
+- applied phyloPCA transform by Revell 2009 to project samples as `S = X_c V` instead of on the decorrelated samples. The result is shown as pcoa_3 and prev pcoa_3 is named as pcoa_3.5. This is a big change.
+
 ## [v0.12.1]
 ### Added
 - `run_auc.py`
