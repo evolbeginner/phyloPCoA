@@ -7,6 +7,7 @@
 # pcoa_2   : Ordinary PCA of CLR values
 # pcoa_3   : Revell (2009) phyloPCA of CLR values
 # pcoa_3.5 : PCA of GLS-centered phylogenetically whitened CLR
+# pcoa_3.6 : Centered PCA of GLS-centered phylogenetically whitened CLR
 # pcoa_4   : Bray-Curtis PCoA of back-transformed whitening
 #
 # Original output structure retained:
@@ -62,6 +63,7 @@
 # Whitening scores:
 # Z = W Xc, where W' W = C^-1
 # T = Z V
+# pcoa_3.6 applies ordinary column centering to Z before PCA.
 #
 # Z is NOT ordinarily re-centered before its SVD.
 #
@@ -2001,13 +2003,13 @@ davies_bouldin <- function(coords, group) {
 
     if (length(groups) < 2) return(NA_real_)
 
-    centroids <- t(vapply(
+    centroids <- do.call(rbind, lapply(
         groups,
         function(g) {
             colMeans(coords[group == g, , drop = FALSE])
-        },
-        numeric(ncol(coords))
+        }
     ))
+    colnames(centroids) <- colnames(coords)
 
     rownames(centroids) <- groups
 
@@ -2041,7 +2043,8 @@ check_clustering <- function(
     pcoa_res,
     pcoa_name,
     grp_list,
-    outfile
+    outfile,
+    pc = 2L
 ) {
     if (is.null(grp_list)) {
         values <- c(NA_real_, NA_real_)
@@ -2054,7 +2057,15 @@ check_clustering <- function(
         if (nlevels(grp_factor) < 2) {
             values <- c(NA_real_, NA_real_)
         } else {
-            coords <- get_first_two(pcoa_res$points)
+            points <- as.matrix(pcoa_res$points)
+            if (ncol(points) >= pc) {
+                coords <- points[, seq_len(pc), drop = FALSE]
+            } else {
+                coords <- cbind(points, matrix(
+                    0, nrow(points), pc - ncol(points)
+                ))
+                rownames(coords) <- rownames(points)
+            }
 
             values <- c(
                 fisher_ratio(coords, grp_factor),
@@ -2417,11 +2428,11 @@ plot_graphs <- function(
     grp_list,
     outlier_k
 ) {
-    if (length(pcoas) == 5) {
-        # Five ordination panels plus one tree panel.
+    if (length(pcoas) == 6) {
+        # Six ordination panels plus one full-width tree panel.
         layout(matrix(
-            c(1, 2, 3, 4, 5, 6),
-            nrow = 3,
+            c(1, 2, 3, 4, 5, 6, 7, 7),
+            nrow = 4,
             byrow = TRUE
         ))
     } else {
@@ -2440,6 +2451,7 @@ plot_graphs <- function(
         pcoa_2 = "pcoa_2: PCA\n(CLR, standard)",
         pcoa_3 = "pcoa_3: Revell phyloPCA\n(CLR, species scores)",
         "pcoa_3.5" = "pcoa_3.5: PCA\n(CLR, phylo whitened)",
+        "pcoa_3.6" = "pcoa_3.6: Centered PCA\n(CLR, phylo whitened)",
         pcoa_4 = "pcoa_4: PCoA BC-distance\n(back-transformed prop2)"
     )
 
@@ -2448,6 +2460,7 @@ plot_graphs <- function(
         pcoa_2 = "cyan",
         pcoa_3 = "red",
         "pcoa_3.5" = "orange",
+        "pcoa_3.6" = "darkgoldenrod",
         pcoa_4 = "purple"
     )
 
@@ -2601,7 +2614,7 @@ pagel_lam_mode <- "hierarchical"
 # "auto":
 # - shared whitening lambda -> reuse it for Revell phyloPCA;
 # - feature-specific whitening -> estimate one global lambda.
-phylo_pca_lambda_spec <- "auto"
+phylo_pca_lambda_spec <- 1
 
 hierarchical_K <- 8
 pseudocount <- 1e-6
@@ -2666,6 +2679,7 @@ if (!is.null(opt$help)) {
         "\nNotes:\n",
         "  pcoa_3 is Revell phyloPCA.\n",
         "  pcoa_3.5 is PCA of GLS-centered whitened CLR values.\n",
+        "  pcoa_3.6 centers those whitened values before PCA.\n",
         "  --pagel_lam_mode none means BM covariance, lambda=1.\n",
         "  --phylo_pca_lambda accepts auto, global, or a number in [0,1].\n",
         "  --permutations 0 outputs descriptive R2 without permutation p-values.\n",
@@ -2723,7 +2737,7 @@ if (!is.finite(permutations) || permutations < 0) {
 
 if (dist_method != "euclidean") {
     warning(
-        "--dist is ignored for pcoa_2, pcoa_3, and pcoa_3.5: ",
+        "--dist is ignored for pcoa_2, pcoa_3, pcoa_3.5, and pcoa_3.6: ",
         "these are PCA analyses of CLR values."
     )
 }
@@ -3216,7 +3230,7 @@ trans_res <- do_transformation(
 # Original P.tbl meaning retained.
 P <- trans_res$X
 
-# Centered whitened residuals used specifically for pcoa_3.5.
+# GLS-centered whitened residuals used for pcoa_3.5 and pcoa_3.6.
 P_centered <- trans_res$Z
 
 P_back <- back_transform_clr_to_prop(P)
@@ -3511,6 +3525,13 @@ if (!is_inter) {
         variance_type = "Whitened sum of squares"
     )
 
+    pcoa_3.6 <- ordinary_pca(
+        Z_analysis,
+        center = TRUE,
+        label = "CLR, phylo whitened and centered",
+        variance_type = "Centered whitened variance"
+    )
+
     pcoa_4 <- calculate_pcoa(
         P_back,
         method = "bray",
@@ -3558,6 +3579,7 @@ if (!is_inter) {
         list(
             pcoa_3 = pcoa_3,
             "pcoa_3.5" = pcoa_3.5,
+            "pcoa_3.6" = pcoa_3.6,
             pcoa_4 = pcoa_4
         )
     )
@@ -3595,7 +3617,7 @@ if (!is_inter) {
 pdf(
     file.path(outdir, "pcoa.pdf"),
     width = 14,
-    height = 18
+    height = if (length(pcoas) == 6) 24 else 18
 )
 
 plot_graphs(
@@ -3676,14 +3698,6 @@ explained_file <- file.path(
     compare_outdir, "explained.tbl"
 )
 
-determined_by_trait_outfile <- file.path(
-    compare_outdir, "determined_by_trait.tbl"
-)
-
-determined_by_phylo_outfile <- file.path(
-    compare_outdir, "determined_by_phylo.tbl"
-)
-
 unlink(explained_file)
 
 comparison_header <- paste(
@@ -3693,15 +3707,24 @@ comparison_header <- paste(
     sep = "\t"
 )
 
-writeLines(
-    comparison_header,
-    determined_by_trait_outfile
-)
-
-writeLines(
-    comparison_header,
-    determined_by_phylo_outfile
-)
+comparison_files <- list()
+comparison_axes <- c(1L, 2L, 3L)
+comparison_labels <- c(1L, 2L, 3L)
+for (i in seq_along(comparison_axes)) {
+    pc <- comparison_axes[i]
+    label <- comparison_labels[i]
+    suffix <- paste0("-pc", label, ".tbl")
+    trait_file <- file.path(
+        compare_outdir, paste0("determined_by_trait", suffix)
+    )
+    phylo_file <- file.path(
+        compare_outdir, paste0("determined_by_phylo", suffix)
+    )
+    writeLines(comparison_header, trait_file)
+    writeLines(comparison_header, phylo_file)
+    comparison_files[[paste0("trait", label)]] <- trait_file
+    comparison_files[[paste0("phylo", label)]] <- phylo_file
+}
 
 # Preserve the original wide, space-separated explained.tbl:
 #
@@ -3709,6 +3732,7 @@ writeLines(
 # pcoa_2 0.123 0.234 ...
 # pcoa_3 0.123 0.234 ...
 # pcoa_3.5 0.123 0.234 ...
+# pcoa_3.6 0.123 0.234 ...
 # pcoa_4 0.123 0.234 ...
 
 n_output_axes <- min(
@@ -3743,19 +3767,34 @@ for (name in names(pcoas)) {
         sep = " "
     )
 
-    check_clustering(
-        pcoa_res = pcoa,
-        pcoa_name = name,
-        grp_list = grp_list,
-        outfile = determined_by_trait_outfile
-    )
+    for (i in seq_along(comparison_axes)) {
+        pc <- comparison_axes[i]
+        label <- comparison_labels[i]
+        check_clustering(
+            pcoa_res = pcoa,
+            pcoa_name = name,
+            grp_list = grp_list,
+            outfile = comparison_files[[paste0("trait", label)]],
+            pc = pc
+        )
+        check_clustering(
+            pcoa_res = pcoa,
+            pcoa_name = name,
+            grp_list = grp_list_by_phylo,
+            outfile = comparison_files[[paste0("phylo", label)]],
+            pc = pc
+        )
+    }
+}
 
-    check_clustering(
-        pcoa_res = pcoa,
-        pcoa_name = name,
-        grp_list = grp_list_by_phylo,
-        outfile = determined_by_phylo_outfile
-    )
+# Keep legacy names pointed at the PC2 results.
+for (kind in c("trait", "phylo")) {
+    legacy <- file.path(compare_outdir, paste0("determined_by_", kind, ".tbl"))
+    target <- paste0("determined_by_", kind, "-pc2.tbl")
+    if (file.exists(legacy) || nzchar(Sys.readlink(legacy))) unlink(legacy)
+    if (!file.symlink(target, legacy)) {
+        stop("Could not create comparison symlink: ", legacy)
+    }
 }
 
 # ============================================================
